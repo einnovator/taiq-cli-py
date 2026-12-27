@@ -32,6 +32,13 @@ def config_path(harness: str, workdir: Path | None, home: Path | None = None) ->
         return root / {"codex": ".codex/config.toml", "claude": ".mcp.json",
                        "pi": ".pi/mcp.json", "opencode": "opencode.json",
                        "agy": ".agents/mcp_config.json"}[harness]
+    if home is None:
+        override = {"codex": "CODEX_HOME", "claude": "CLAUDE_CONFIG_DIR",
+                    "pi": "PI_CODING_AGENT_DIR", "opencode": "OPENCODE_CONFIG_DIR"}.get(harness)
+        configured = os.environ.get(override, "") if override else ""
+        if configured:
+            return Path(configured).expanduser() / {"codex": "config.toml",
+                "claude": ".claude.json", "pi": "mcp.json", "opencode": "opencode.json"}[harness]
     root = home or Path.home()
     return root / {"codex": ".codex/config.toml", "claude": ".claude.json",
                    "pi": ".pi/agent/mcp.json", "opencode": ".config/opencode/opencode.json",
@@ -107,7 +114,7 @@ def parse_selectors(service: str, text: str, *, signed: bool = False) -> list[tu
 
 
 def manage(action: str, harness: str, workdir: Path | None, service: str,
-           toolset: str | None, profile: str) -> dict:
+           toolset: str | None, profile: str, *, overwrite: bool = False) -> dict:
     harness = harness_name(harness)
     path = config_path(harness, workdir)
     document = _read(path)
@@ -115,8 +122,8 @@ def manage(action: str, harness: str, workdir: Path | None, service: str,
     name = f"taiq-{service}"
     current = servers.get(name)
     if action == "add":
-        if current is not None:
-            raise ValueError(f"{name} already exists in {path}; use 'mcp update'")
+        if current is not None and not overwrite:
+            raise ValueError(f"{name} already exists in {path}; use 'mcp update' or 'mcp add -W'")
         selectors = [value for _, value in parse_selectors(service, toolset or "")]
     elif action == "update":
         if current is None:

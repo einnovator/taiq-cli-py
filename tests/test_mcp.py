@@ -5,6 +5,7 @@ import subprocess
 import sys
 
 import pytest
+import tomlkit
 
 from taiq_cli.mcp_harness import config_path, list_config, manage
 from taiq_cli.mcp_tools import select
@@ -100,3 +101,78 @@ def test_click_mcp_example(tmp_path, monkeypatch):
                                        "-w", str(workdir), "-s", "datalab", "-t", "fs,job,ep"])
     assert result.exit_code == 0, result.output
     assert list_config("codex", workdir)[0]["toolsets"] == ["fs", "job", "endpoint"]
+
+
+def test_mcp_tools_list_marks_installed_group_and_individual_tool(tmp_path, monkeypatch):
+    from click.testing import CliRunner
+    from taiq_cli.cli import main
+
+    monkeypatch.setenv("TAIQ_CONFIG_DIR", str(tmp_path / "taiq"))
+    manage("add", "codex", tmp_path, "datalab", "job,fs.list", "local")
+    result = CliRunner().invoke(main, ["mcp", "tools", "ls", "-a", "codex",
+                                       "-w", str(tmp_path), "-s", "datalab"])
+    assert result.exit_code == 0, result.output
+    assert "  * job\n" in result.output
+    assert "    * job.list" in result.output
+    assert "    * fs.list" in result.output
+    assert "  * fs\n" not in result.output
+    assert "    * fs.get" not in result.output
+    assert "taiq:" not in result.output
+    structured = CliRunner().invoke(main, ["mcp", "tools", "ls", "-a", "codex",
+                                           "-w", str(tmp_path), "-s", "datalab", "-o", "json"])
+    assert structured.exit_code == 0, structured.output
+    rows = json.loads(structured.output)
+    assert next(row for row in rows if row["tool"] == "fs.list")["installed"] is True
+    assert next(row for row in rows if row["tool"] == "fs.get")["installed"] is False
+
+
+@pytest.mark.parametrize("harness", ["codex", "claude", "pi", "opencode", "agy"])
+def test_mcp_add_and_update_preserve_unrelated_harness_config(tmp_path, harness):
+    path = config_path(harness, tmp_path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    if harness == "codex":
+        path.write_text('model = "existing-model"\n\n[mcp_servers.other]\ncommand = "other-program"\n',
+                        encoding="utf-8")
+    else:
+        config = {"theme": "existing-theme"}
+        if harness == "opencode":
+            config["mcp"] = {"servers": {"other": {"type": "local", "command": ["other-program"]}}}
+        else:
+            config["mcpServers"] = {"other": {"command": "other-program"}}
+        path.write_text(json.dumps(config), encoding="utf-8")
+
+    manage("add", harness, tmp_path, "datalab", "fs.list", "local")
+    manage("update", harness, tmp_path, "datalab", "+job.list", "local")
+    if harness == "codex":
+        config = tomlkit.parse(path.read_text(encoding="utf-8"))
+        assert config["model"] == "existing-model"
+        assert config["mcp_servers"]["other"]["command"] == "other-program"
+    else:
+        config = json.loads(path.read_text(encoding="utf-8"))
+        assert config["theme"] == "existing-theme"
+        servers = config["mcp"]["servers"] if harness == "opencode" else config["mcpServers"]
+        assert servers["other"]["command"] == (["other-program"] if harness == "opencode" else "other-program")
+
+
+def test_codex_home_and_add_overwrite_replace_only_taiq_entry(tmp_path, monkeypatch):
+    from click.testing import CliRunner
+    from taiq_cli.cli import main
+
+    codex_home = tmp_path / "CodexHome"
+    codex_home.mkdir()
+    monkeypatch.setenv("CODEX_HOME", str(codex_home))
+    monkeypatch.setenv("TAIQ_CONFIG_DIR", str(tmp_path / "taiq"))
+    config = codex_home / "config.toml"
+    config.write_text('model = "existing-model"\n\n[mcp_servers.other]\ncommand = "other-program"\n',
+                      encoding="utf-8")
+    assert config_path("codex", None) == config
+    runner = CliRunner()
+    add = lambda *extra: runner.invoke(main, ["mcp", "add", "-a", "codex", "-t", "fs", *extra])
+    assert add().exit_code == 0
+    assert add().exit_code != 0
+    overwrite = runner.invoke(main, ["mcp", "add", "-a", "codex", "-t", "chat", "-W"])
+    assert overwrite.exit_code == 0, overwrite.output
+    assert list_config("codex", None)[0]["toolsets"] == ["chat"]
+    content = tomlkit.parse(config.read_text(encoding="utf-8"))
+    assert content["model"] == "existing-model"
+    assert content["mcp_servers"]["other"]["command"] == "other-program"

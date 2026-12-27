@@ -288,13 +288,16 @@ def mcp_options(*, require_toolset: bool = False):
 
 @mcp.command("add")
 @mcp_options(require_toolset=True)
+@click.option("--overwrite", "-W", is_flag=True,
+              help="Replace an existing TaIQ entry with exactly these selected tools.")
 @click.pass_context
-def mcp_add(ctx: click.Context, app: str, workdir: Path | None, service: str, toolset: str) -> None:
+def mcp_add(ctx: click.Context, app: str, workdir: Path | None, service: str,
+            toolset: str, overwrite: bool) -> None:
     """Add selected TaIQ MCP tools to a harness configuration."""
     from .mcp_harness import manage
     name = ctx.find_root().obj["profile"] or ConfigStore().read()["default_profile"]
     try:
-        _show(manage("add", app, workdir, service, toolset, name))
+        _show(manage("add", app, workdir, service, toolset, name, overwrite=overwrite))
     except ValueError as exc:
         raise click.ClickException(str(exc)) from exc
 
@@ -341,6 +344,56 @@ def mcp_list(app: str | None, workdir: Path | None) -> None:
 
 mcp.add_alias("delete", "rm")
 mcp.add_alias("ls", "list")
+
+
+@mcp.group("tools", cls=AliasGroup)
+def mcp_tools_group() -> None:
+    """Browse MCP toolsets and the REST-backed tools they contain."""
+
+
+@mcp_tools_group.command("list")
+@click.option("--app", "-a", help="Mark tools installed in this harness.")
+@click.option("--workdir", "-w", type=click.Path(path_type=Path, file_okay=False),
+              help="Project directory; omit for the harness user configuration.")
+@click.option("--service", "-s", type=click.Choice(["taiq", "gw", "datalab"]),
+              help="Show only this service; omit to show all services.")
+def mcp_tools_list(app: str | None, workdir: Path | None, service: str | None) -> None:
+    """List available toolsets and tools; * marks installed selections."""
+    from .mcp_harness import list_config
+    from .mcp_tools import catalog
+
+    try:
+        entries = {item["server"].removeprefix("taiq-"): item["toolsets"]
+                   for item in list_config(app, workdir)} if app else {}
+        rows = []
+        for current in ((service,) if service else ("taiq", "gw", "datalab")):
+            tools = catalog(current)
+            configured = entries.get(current, [])
+            for group in sorted({name.split(".", 1)[0] for name in tools}):
+                rows.append({"service": current, "toolset": group, "tool": "",
+                             "installed": group in configured, "description": ""})
+                for name in sorted(name for name in tools if name.startswith(group + ".")):
+                    installed = group in configured or name in configured
+                    rows.append({"service": current, "toolset": group, "tool": name,
+                                 "installed": installed, "description": tools[name].description})
+        ctx = click.get_current_context()
+        if ctx.find_root().obj.get("output_format", "text") == "text":
+            previous_service = None
+            for row in rows:
+                if row["service"] != previous_service:
+                    click.echo(f"{row['service']}:")
+                    previous_service = row["service"]
+                if row["tool"]:
+                    click.echo(f"    {'*' if row['installed'] else ' '} {row['tool']}  {row['description']}")
+                else:
+                    click.echo(f"  {'*' if row['installed'] else ' '} {row['toolset']}")
+        else:
+            _show(rows)
+    except (ValueError, json.JSONDecodeError) as exc:
+        raise click.ClickException(str(exc)) from exc
+
+
+mcp_tools_group.add_alias("ls", "list")
 
 
 def _make_resource(name: str, spec: Resource) -> click.Group:
