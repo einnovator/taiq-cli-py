@@ -246,6 +246,103 @@ def auth_status(ctx: click.Context, service: str) -> None:
            "token" if getattr(p, prefix + "token") else "none"})
 
 
+@auth.command("issue")
+@click.option("--service", "-s", type=click.Choice(["taiq", "gw", "datalab"]),
+              default="taiq", help="Service from which to issue a bearer token.")
+@click.pass_context
+def auth_issue(ctx: click.Context, service: str) -> None:
+    """Exchange a signed-in browser session for a seven-day API token."""
+    store = ConfigStore()
+    name = ctx.find_root().obj["profile"] or store.read()["default_profile"]
+
+    async def perform() -> dict:
+        async with TaiqClient(store.profile(name), service) as client:
+            return await client.request("POST", "/api/auth/tokens")
+
+    try:
+        issued = asyncio.run(perform())
+    except (TaiqError, httpx.HTTPError, ValueError) as exc:
+        raise click.ClickException(str(exc)) from exc
+    prefix = "" if service == "taiq" else service + "_"
+    store.set_profile(name, **{prefix + "token": issued["token"], prefix + "cookie": ""})
+    click.echo(f"Saved seven-day {service} API token for {name}")
+
+
+@main.group(cls=AliasGroup)
+def mcp() -> None:
+    """Configure a small, selected TaIQ tool catalog in an agent harness."""
+
+
+def mcp_options(*, require_toolset: bool = False):
+    def decorate(function):
+        function = click.option("--toolset", "-t", required=require_toolset,
+                                help="Comma-separated groups or tools, for example fs,job,ep or fs.list.")(function)
+        function = click.option("--service", "-s", type=click.Choice(["taiq", "gw", "datalab"]),
+                                default="taiq", show_default=True, help="TaIQ service to configure.")(function)
+        function = click.option("--workdir", "-w", type=click.Path(path_type=Path, file_okay=False),
+                                help="Project directory; omit for the harness user configuration.")(function)
+        return click.option("--app", "-a", required=True,
+                            help="Harness: codex, claude, pi, opencode, or agy.")(function)
+    return decorate
+
+
+@mcp.command("add")
+@mcp_options(require_toolset=True)
+@click.pass_context
+def mcp_add(ctx: click.Context, app: str, workdir: Path | None, service: str, toolset: str) -> None:
+    """Add selected TaIQ MCP tools to a harness configuration."""
+    from .mcp_harness import manage
+    name = ctx.find_root().obj["profile"] or ConfigStore().read()["default_profile"]
+    try:
+        _show(manage("add", app, workdir, service, toolset, name))
+    except ValueError as exc:
+        raise click.ClickException(str(exc)) from exc
+
+
+@mcp.command("update")
+@mcp_options(require_toolset=True)
+@click.pass_context
+def mcp_update(ctx: click.Context, app: str, workdir: Path | None, service: str, toolset: str) -> None:
+    """Add or remove selected groups and tools with + and - prefixes."""
+    from .mcp_harness import manage
+    name = ctx.find_root().obj["profile"] or ConfigStore().read()["default_profile"]
+    try:
+        _show(manage("update", app, workdir, service, toolset, name))
+    except ValueError as exc:
+        raise click.ClickException(str(exc)) from exc
+
+
+@mcp.command("rm")
+@mcp_options()
+@click.pass_context
+def mcp_rm(ctx: click.Context, app: str, workdir: Path | None, service: str, toolset: str | None) -> None:
+    """Remove selected tools, or remove the entire TaIQ server entry."""
+    from .mcp_harness import manage
+    name = ctx.find_root().obj["profile"] or ConfigStore().read()["default_profile"]
+    try:
+        _show(manage("rm", app, workdir, service, toolset, name))
+    except ValueError as exc:
+        raise click.ClickException(str(exc)) from exc
+
+
+@mcp.command("list")
+@click.option("--app", "-a", help="Harness to inspect; omit to inspect all supported harnesses.")
+@click.option("--workdir", "-w", type=click.Path(path_type=Path, file_okay=False),
+              help="Project directory; omit for user configuration.")
+def mcp_list(app: str | None, workdir: Path | None) -> None:
+    """List configured TaIQ MCP entries and their selected toolsets."""
+    from .mcp_harness import HARNESSES, list_config
+    try:
+        _show([item for harness in ((app,) if app else HARNESSES)
+               for item in list_config(harness, workdir)])
+    except (ValueError, json.JSONDecodeError) as exc:
+        raise click.ClickException(str(exc)) from exc
+
+
+mcp.add_alias("delete", "rm")
+mcp.add_alias("ls", "list")
+
+
 def _make_resource(name: str, spec: Resource) -> click.Group:
     singular = {"members": "workspace member", "routers": "router", "gateways": "gateway",
                 "keys": "API key", "registry": "ML registry", "job": "job",

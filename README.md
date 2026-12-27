@@ -11,6 +11,8 @@ taiq --help
 
 The command is `taiq`. The Python library is `taiq_cli`; its HTTP client can be used without importing Click.
 
+Configure selected tools in coding harnesses with `taiq mcp add`. See [the MCP guide](docs/mcp.md).
+
 ## First use
 
 ```bash
