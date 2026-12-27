@@ -36,6 +36,13 @@ def test_toolset_rejects_other_service_and_unknown_tool():
     assert job.route({}) == "/api/jobs/native/jobs"
 
 
+def test_fs_group_exposes_file_folder_and_table_operations():
+    tools = select("taiq", ["fs"])
+    assert {"fs.list", "fs.get", "fs.upload", "fs.mkdir", "fs.rmdir",
+            "fs.table-query", "fs.table-export", "fs.repository-clone"} <= set(tools)
+    assert tools["fs.upload"].schema()["required"] == ["file", "kind"]
+
+
 def test_stdio_bridge_lists_only_selected_tools():
     process = subprocess.Popen(
         [sys.executable, "-m", "taiq_cli.mcp_bridge", "--service", "datalab",

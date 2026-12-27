@@ -11,6 +11,7 @@ import argparse
 import asyncio
 import json
 import sys
+from pathlib import Path
 
 from .client import TaiqClient, resolve_file_tree_path
 from .config import ConfigStore
@@ -39,6 +40,14 @@ async def _call(service: str, profile_name: str, tool: Tool, arguments: dict):
             if tool.name == "fs.update" and "content" in arguments:
                 data = {"content": arguments["content"], "revision": arguments.get("revision")}
                 query.pop("revision", None)
+            if tool.name == "fs.upload":
+                file = Path(arguments["file"]).expanduser()
+                with file.open("rb") as stream:
+                    response = await client.raw_request("POST", "/api/files/upload",
+                        form={"source": arguments.get("source", "store"),
+                              "kind": arguments["kind"], "folder": arguments.get("folder", "")},
+                        files={"file": (file.name, stream)})
+                return response.json()
         return await client.request(tool.method, tool.route(arguments), params=query, data=data)
 
 

@@ -14,11 +14,23 @@ FS = Resource("/api/files/tree", "Workspace files", can_create=False, can_update
                   "get": Action("GET", "/api/files/store-file", "Read a file; pass kind and path in query"),
                   "update": Action("PUT", "/api/files/store-file", "Update a text file; pass kind and path in query and content in data"),
                   "rm": Action("DELETE", "/api/files/entry", "Delete a file; pass kind and path in query"),
+                  "mkdir": Action("POST", "/api/files/folders", "Create a folder"),
+                  "rmdir": Action("DELETE", "/api/files/folder", "Delete a folder"),
+                  "upload": Action("POST", "/api/files/upload", "Upload a local file"),
                   "search": Action("GET", "/api/files/search", "Search files"),
                   "trash": Action("POST", "/api/files/trash", "Move a file to trash"),
                   "move": Action("POST", "/api/files/move", "Move a file"),
                   "copy": Action("POST", "/api/files/duplicate", "Duplicate a file"),
                   "rename": Action("POST", "/api/files/rename", "Rename a file"),
+                  "table-query": Action("POST", "/api/files/table/query", "Query a data table"),
+                  "table-export": Action("POST", "/api/files/table/export", "Export table data"),
+                  "table-validate": Action("POST", "/api/files/table/validate-query", "Validate a table query"),
+                  "table-generate": Action("POST", "/api/files/table/generate-query", "Generate a table query"),
+                  "repository-clone": Action("POST", "/api/files/repository-clone", "Clone a Git repository"),
+                  "repository-create": Action("POST", "/api/files/repository-create", "Create a Git repository"),
+                  "move-folder": Action("POST", "/api/files/move-folder", "Move a folder"),
+                  "copy-folder": Action("POST", "/api/files/copy-folder", "Copy a folder"),
+                  "rename-folder": Action("POST", "/api/files/rename-folder", "Rename a folder"),
               })
 
 GROUPS: dict[str, tuple[str, Resource]] = {
@@ -56,6 +68,9 @@ class Tool:
             if self.name == "fs.update":
                 properties["content"] = {"type": "string", "description": "Replacement text"}
                 properties["revision"] = {"type": "string", "description": "Current file revision"}
+            if self.name == "fs.upload":
+                properties["file"] = {"type": "string", "description": "Local file path to upload"}
+                properties["folder"] = {"type": "string", "description": "Destination folder"}
         required = [name for name in placeholders if not (name == "registry_id" and self.name.startswith("job."))]
         if "registry_id" in placeholders and self.name.startswith("job."):
             properties["registry_id"]["description"] = "Job registry ID; defaults to native workspace registry"
@@ -64,6 +79,8 @@ class Tool:
             required += ["kind", "path"]
         if self.name == "fs.update":
             required += ["content", "revision"]
+        if self.name == "fs.upload":
+            required += ["file", "kind"]
         return {"type": "object", "properties": properties, "required": required}
 
     def route(self, arguments: dict) -> str:
