@@ -19,6 +19,37 @@ from .output import FORMATS, render
 from .resources import Action, GW, ML, SHARED, Resource
 
 
+class AliasGroup(click.Group):
+    """Resolve command aliases while showing each command once in help."""
+
+    def __init__(self, *args: Any, **kwargs: Any) -> None:
+        super().__init__(*args, **kwargs)
+        self.aliases: dict[str, str] = {}
+
+    def add_alias(self, alias: str, canonical: str) -> None:
+        if canonical not in self.commands or alias in self.commands or alias in self.aliases:
+            raise ValueError(f"Invalid command alias: {alias} -> {canonical}")
+        self.aliases[alias] = canonical
+
+    def get_command(self, ctx: click.Context, cmd_name: str) -> click.Command | None:
+        return super().get_command(ctx, self.aliases.get(cmd_name, cmd_name))
+
+    def format_commands(self, ctx: click.Context, formatter: click.HelpFormatter) -> None:
+        rows = []
+        for name in self.list_commands(ctx):
+            command = self.get_command(ctx, name)
+            if command is None or command.hidden:
+                continue
+            aliases = [alias for alias, canonical in self.aliases.items() if canonical == name]
+            description = command.get_short_help_str(formatter.width - 6 - len(name))
+            if aliases:
+                description += f" [aliases: {', '.join(aliases)}]"
+            rows.append((name, description))
+        if rows:
+            with formatter.section("Commands"):
+                formatter.write_dl(rows)
+
+
 def _show(value: Any, *, kind: str | None = None, output_format: str | None = None) -> None:
     ctx = click.get_current_context(silent=True)
     output_format = output_format or ((ctx.obj or {}).get("output_format", "text") if ctx else "text")
@@ -85,7 +116,7 @@ def query_options(function):
     return click.option("--query", "-q", multiple=True, help="Query parameter KEY=VALUE; repeatable.")(function)
 
 
-@click.group(context_settings={"help_option_names": ["--help", "-h"]})
+@click.group(cls=AliasGroup, context_settings={"help_option_names": ["--help", "-h"]})
 @click.option("--profile", "-P", help="Configuration profile (default: cloud).")
 @click.option("--timeout", "-t", type=float, default=60, show_default=True, help="HTTP timeout in seconds.")
 @click.pass_context
@@ -95,7 +126,7 @@ def main(ctx: click.Context, profile: str | None, timeout: float) -> None:
     ctx.obj.update(profile=profile, service="taiq", timeout=timeout)
 
 
-@main.group()
+@main.group(cls=AliasGroup)
 @click.option("--profile", "-P", help="Profile to inspect or edit.")
 @click.pass_context
 def config(ctx: click.Context, profile: str | None) -> None:
@@ -157,7 +188,7 @@ def config_set(ctx: click.Context, profile: str | None, url: str | None, gw_url:
            "datalab_url": selected.datalab_url, "default": default})
 
 
-@main.group()
+@main.group(cls=AliasGroup)
 def auth() -> None:
     """Store a browser session or API token for a profile."""
 
@@ -216,7 +247,12 @@ def auth_status(ctx: click.Context, service: str) -> None:
 
 
 def _make_resource(name: str, spec: Resource) -> click.Group:
-    @click.group(name=name, help=spec.description)
+    singular = {"members": "workspace member", "routers": "router", "gateways": "gateway",
+                "keys": "API key", "registry": "ML registry", "job": "job",
+                "endpoint": "endpoint"}.get(name, name)
+    plural = {"registry": "ML registries", "members": "workspace members",
+              "keys": "API keys"}.get(name, singular + "s")
+    @click.group(cls=AliasGroup, name=name, help=spec.description)
     @click.option("--registry", "-r", help="Registry ID for nested jobs.")
     @click.option("--workspace", "-w", help="Workspace ID for members.")
     @click.pass_context
@@ -235,20 +271,18 @@ def _make_resource(name: str, spec: Resource) -> click.Group:
                 value = value.replace("{" + key + "}", quote(supplied, safe=""))
         return value + suffix
 
-    @group.command("list")
+    @group.command("list", help=f"List {plural}.")
     @query_options
     @click.pass_context
     def list_items(ctx: click.Context, query: tuple[str, ...]) -> None:
-        """List resources."""
         _run(ctx, "GET", path(ctx), params=_params(query))
-    group.add_command(list_items, "ls")
+    group.add_alias("ls", "list")
 
-    @group.command("get")
+    @group.command("get", help=f"Get a {singular} by ID.")
     @click.argument(spec.id_name)
     @query_options
     @click.pass_context
     def get_item(ctx: click.Context, query: tuple[str, ...], **ids: str) -> None:
-        """Get a resource by ID."""
         if spec.can_get:
             _run(ctx, "GET", path(ctx, "/" + quote(ids[spec.id_name], safe="")), params=_params(query))
         else:
@@ -261,38 +295,35 @@ def _make_resource(name: str, spec: Resource) -> click.Group:
             _show(row)
 
     if spec.can_create:
-        @group.command("create")
+        @group.command("create", help=f"Create a {singular} from JSON.")
         @body_options
         @click.pass_context
         def create_item(ctx: click.Context, data: str | None, file: Path | None, field: tuple[str, ...]) -> None:
-            """Create a resource from JSON."""
             payload = _body(data, file, field)
             if payload is None:
                 raise click.UsageError("Supply --data, --file, or --field")
             _run(ctx, "POST", path(ctx), data=payload)
 
     if spec.can_update:
-        @group.command("update")
+        @group.command("update", help=f"Update a {singular} from JSON.")
         @click.argument(spec.id_name)
         @body_options
         @click.pass_context
         def update_item(ctx: click.Context, data: str | None, file: Path | None,
                         field: tuple[str, ...], **ids: str) -> None:
-            """Update a resource from JSON."""
             payload = _body(data, file, field)
             if payload is None:
                 raise click.UsageError("Supply --data, --file, or --field")
             _run(ctx, spec.update_method, path(ctx, "/" + quote(ids[spec.id_name], safe="")), data=payload)
-        group.add_command(update_item, "set")
+        group.add_alias("set", "update")
 
     if spec.can_delete:
-        @group.command("rm")
+        @group.command("rm", help=f"Delete a {singular} by ID.")
         @click.argument(spec.id_name)
         @click.pass_context
         def remove_item(ctx: click.Context, **ids: str) -> None:
-            """Delete a resource by ID."""
             _run(ctx, "DELETE", path(ctx, "/" + quote(ids[spec.id_name], safe="")))
-        group.add_command(remove_item, "delete")
+        group.add_alias("delete", "rm")
 
     for action_name, action in spec.actions.items():
         names = re.findall(r"\{(\w+)\}", action.path)
@@ -323,7 +354,7 @@ def names_from_path(path: str) -> list[str]:
 
 
 def _service_group(name: str, service: str, description: str) -> click.Group:
-    @click.group(name=name, help=description)
+    @click.group(cls=AliasGroup, name=name, help=description)
     @click.pass_context
     def group(ctx: click.Context) -> None:
         ctx.obj = {**ctx.parent.obj, "service": service}
@@ -335,20 +366,20 @@ for resource_name, resource_spec in SHARED.items():
 
 gateway = _service_group("gateway", "gw", "Gateway service resources.")
 main.add_command(gateway)
-main.add_command(gateway, "gw")
+main.add_alias("gw", "gateway")
 for resource_name, resource_spec in {**SHARED, **GW}.items():
     gateway.add_command(_make_resource(resource_name, resource_spec))
 
 datalab = _service_group("datalab", "datalab", "Datalab service resources.")
 main.add_command(datalab)
-main.add_command(datalab, "ml")
+main.add_alias("ml", "datalab")
 for resource_name, resource_spec in {**SHARED, **ML}.items():
     datalab.add_command(_make_resource(resource_name, resource_spec))
 for alias, canonical in {"mlregistry": "registry", "jobs": "job", "endpoints": "endpoint", "ep": "endpoint"}.items():
-    datalab.add_command(datalab.commands[canonical], alias)
+    datalab.add_alias(alias, canonical)
 
 
-@main.group()
+@main.group(cls=AliasGroup)
 def fs() -> None:
     """Browse and edit files in the selected service."""
 
@@ -363,7 +394,7 @@ def fs_list(ctx: click.Context, path: str, kind: str, source: str, query: tuple[
     """List a file tree."""
     _run(ctx, "GET", "/api/files/tree", params={"path": path, "kind": kind, "source": source, **_params(query)},
          kind="fs")
-fs.add_command(fs_list, "ls")
+fs.add_alias("ls", "list")
 
 
 @fs.command("get")
@@ -384,12 +415,12 @@ def fs_get(ctx: click.Context, path: str, kind: str) -> None:
 @click.pass_context
 def fs_update(ctx: click.Context, path: str, kind: str, content: str | None,
               file: Path | None, revision: str) -> None:
-    """Write a stored file with an optimistic revision."""
+    """Update a stored file."""
     if (content is None) == (file is None):
         raise click.UsageError("Supply exactly one of --content or --file")
     _run(ctx, "PUT", "/api/files/store-file", params={"kind": kind, "path": path},
          data={"content": content if content is not None else file.read_text(encoding="utf-8"), "revision": revision})
-fs.add_command(fs_update, "set")
+fs.add_alias("set", "update")
 
 
 @fs.command("mkdir")
@@ -409,7 +440,7 @@ def fs_mkdir(ctx: click.Context, path: str, kind: str, parent: str) -> None:
 def fs_rm(ctx: click.Context, path: str, kind: str) -> None:
     """Remove a file entry."""
     _run(ctx, "DELETE", "/api/files/entry", params={"kind": kind, "path": path})
-fs.add_command(fs_rm, "delete")
+fs.add_alias("delete", "rm")
 
 
 @fs.command("rmdir")
@@ -428,7 +459,7 @@ def fs_rmdir(ctx: click.Context, path: str, kind: str) -> None:
 @click.option("--source", "-s", default="store", help="Upload source.")
 @click.pass_context
 def fs_upload(ctx: click.Context, file: Path, kind: str, folder: str, source: str) -> None:
-    """Upload a local file through the multipart file API."""
+    """Upload a local file."""
     async def perform() -> Any:
         profile = ConfigStore().profile(ctx.find_root().obj["profile"])
         async with TaiqClient(profile, ctx.obj["service"], timeout=ctx.find_root().obj["timeout"]) as client:
@@ -442,21 +473,24 @@ def fs_upload(ctx: click.Context, file: Path, kind: str, folder: str, source: st
         _show(asyncio.run(perform()))
     except (TaiqError, httpx.HTTPError, ValueError) as exc:
         raise click.ClickException(str(exc)) from exc
-fs.add_command(fs_upload, "create")
+fs.add_alias("create", "upload")
 
 
 for action_name, route in {
-    "search": ("GET", "/api/files/search"), "trash": ("POST", "/api/files/trash"),
-    "move": ("POST", "/api/files/move"), "copy": ("POST", "/api/files/duplicate"),
-    "rename": ("POST", "/api/files/rename"), "table-query": ("POST", "/api/files/table/query"),
-    "repository-clone": ("POST", "/api/files/repository-clone"),
-    "move-folder": ("POST", "/api/files/move-folder"),
-    "copy-folder": ("POST", "/api/files/copy-folder"),
-    "rename-folder": ("POST", "/api/files/rename-folder"),
-    "table-export": ("POST", "/api/files/table/export"),
-    "table-validate": ("POST", "/api/files/table/validate-query"),
-    "table-generate": ("POST", "/api/files/table/generate-query"),
-    "repository-create": ("POST", "/api/files/repository-create"),
+    "search": ("GET", "/api/files/search", "Search stored files and folders."),
+    "trash": ("POST", "/api/files/trash", "Move a file to the trash."),
+    "move": ("POST", "/api/files/move", "Move a file to another location."),
+    "copy": ("POST", "/api/files/duplicate", "Duplicate a file."),
+    "rename": ("POST", "/api/files/rename", "Rename a file."),
+    "table-query": ("POST", "/api/files/table/query", "Run a query against a data table."),
+    "repository-clone": ("POST", "/api/files/repository-clone", "Clone a Git repository into file storage."),
+    "move-folder": ("POST", "/api/files/move-folder", "Move a folder to another location."),
+    "copy-folder": ("POST", "/api/files/copy-folder", "Copy a folder and its contents."),
+    "rename-folder": ("POST", "/api/files/rename-folder", "Rename a folder."),
+    "table-export": ("POST", "/api/files/table/export", "Export data from a table."),
+    "table-validate": ("POST", "/api/files/table/validate-query", "Validate a data table query."),
+    "table-generate": ("POST", "/api/files/table/generate-query", "Generate a data table query."),
+    "repository-create": ("POST", "/api/files/repository-create", "Create a Git repository in file storage."),
 }.items():
     def make_fs_action(method: str, path: str):
         @click.pass_context
@@ -466,7 +500,7 @@ for action_name, route in {
                      field: tuple[str, ...], query: tuple[str, ...]) -> None:
             _run(ctx, method, path, data=_body(data, file, field), params=_params(query))
         return callback
-    fs.add_command(click.command(action_name, help=f"Call {route[0]} {route[1]}.")(make_fs_action(*route)))
+    fs.add_command(click.command(action_name, help=route[2])(make_fs_action(*route[:2])))
 
 
 for service_group in (gateway, datalab):
@@ -525,24 +559,24 @@ gateway.add_command(api)
 datalab.add_command(api)
 
 
-@click.group()
+@click.group(cls=AliasGroup)
 def clouds() -> None:
     """Cloud providers, definitions, credentials and resources."""
 
 
-@clouds.command("ls")
+@clouds.command("list")
 @click.pass_context
 def clouds_list(ctx: click.Context) -> None:
     """List configured cloud providers."""
     _run(ctx, "GET", "/api/admin/clouds")
-clouds.add_command(clouds_list, "list")
+clouds.add_alias("ls", "list")
 
 
 _CLOUD_ACTIONS = {
     "resources": Action("GET", "/api/admin/clouds/{name}/{kind}", "List provider resources"),
     "schema": Action("GET", "/api/admin/clouds/{name}/{kind}/schema", "Get resource schema"),
     "capabilities": Action("GET", "/api/admin/clouds/{name}/{kind}/capabilities", "Get resource capabilities"),
-    "get": Action("GET", "/api/admin/clouds/{name}/{kind}/{resource_id}", "Get a resource"),
+    "get": Action("GET", "/api/admin/clouds/{name}/{kind}/{resource_id}", "Get a cloud provider resource"),
     "create": Action("POST", "/api/admin/clouds/{name}/{kind}", "Create a provider resource"),
     "set": Action("PATCH", "/api/admin/clouds/{name}/{kind}/{resource_id}", "Update a resource"),
     "rm": Action("DELETE", "/api/admin/clouds/{name}/{kind}/{resource_id}", "Delete a resource"),
@@ -568,13 +602,13 @@ for action_name, action in _CLOUD_ACTIONS.items():
         return callback
     clouds.add_command(click.command(action_name, help=action.description)(make_cloud_action(action)))
 
-clouds.add_command(clouds.commands["set"], "update")
-clouds.add_command(clouds.commands["rm"], "delete")
+clouds.add_alias("update", "set")
+clouds.add_alias("delete", "rm")
 gateway.add_command(clouds)
-gateway.add_command(clouds, "cloud")
+gateway.add_alias("cloud", "clouds")
 
 
-@gateway.group()
+@gateway.group(cls=AliasGroup)
 def inference() -> None:
     """Inspect and synchronize gateway inference."""
 

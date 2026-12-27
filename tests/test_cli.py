@@ -79,6 +79,19 @@ def test_fs_list_has_directory_output_and_structured_formats(tmp_path, monkeypat
     assert "--output" in runner.invoke(main, ["api", "--help"]).output
 
 
+def test_help_shows_aliases_on_one_row_and_describes_actions():
+    runner = CliRunner()
+    fs_help = runner.invoke(main, ["fs", "--help"]).output
+    assert fs_help.count("List a file tree.") == 1
+    assert "List a file tree. [aliases: ls]" in fs_help
+    assert "Move a file to another location." in fs_help
+    assert "Call POST" not in fs_help
+    assert "Call GET" not in fs_help
+    assert "List agents." in runner.invoke(main, ["agent", "--help"]).output
+    assert "[aliases: gw]" in runner.invoke(main, ["--help"]).output
+    assert "[aliases: jobs]" in runner.invoke(main, ["ml", "--help"]).output
+
+
 def test_service_actions_use_the_right_rest_route(tmp_path, monkeypatch):
     ConfigStore(tmp_path).init()
     seen = []
