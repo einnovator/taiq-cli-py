@@ -65,7 +65,8 @@ def test_fs_list_has_directory_output_and_structured_formats(tmp_path, monkeypat
     command = ["-P", "local", "fs", "ls", "Data", "-s", "store", "-k", "local"]
     plain = runner.invoke(main, command, env=env)
     assert plain.exit_code == 0
-    assert "Reports/" in plain.output and "summary.csv  42" in plain.output
+    assert "Name" in plain.output and "Type" in plain.output
+    assert "Reports/" in plain.output and "summary.csv  file  42" in plain.output
     assert "nodes" not in plain.output and "{" not in plain.output
     for fmt in ("table", "md", "yaml", "yml", "json"):
         result = runner.invoke(main, command + ["-o", fmt], env=env)
@@ -114,16 +115,24 @@ def test_service_actions_use_the_right_rest_route(tmp_path, monkeypatch):
     assert seen == [
         ("POST", "/api/endpoints/abc/deploy", {}),
         ("POST", "/api/gw/routers/abc/tiers", {"key": "fast", "name": "Fast"}),
-        ("GET", "/api/jobs", {}),
+        ("GET", "/api/jobs/native/jobs", {}),
     ]
 
 
-def test_missing_nested_scope_is_a_usage_error(tmp_path):
+def test_job_registry_defaults_to_native_and_can_be_selected(tmp_path, monkeypatch):
     ConfigStore(tmp_path).init()
-    result = CliRunner().invoke(main, ["ml", "job", "get", "abc"],
-                                env={"TAIQ_CONFIG_DIR": str(tmp_path)})
-    assert result.exit_code == 2
-    assert "--registry is required" in result.output
+    seen = []
+    real_client = httpx.AsyncClient
+    def transport(request):
+        seen.append(request.url.path)
+        return httpx.Response(200, json={"jobs": []})
+    monkeypatch.setattr("taiq_cli.client.httpx.AsyncClient",
+                        lambda **kwargs: real_client(transport=httpx.MockTransport(transport), **kwargs))
+    runner = CliRunner()
+    env = {"TAIQ_CONFIG_DIR": str(tmp_path)}
+    assert runner.invoke(main, ["ml", "job", "ls"], env=env).exit_code == 0
+    assert runner.invoke(main, ["ml", "job", "-r", "airflow", "ls"], env=env).exit_code == 0
+    assert seen == ["/api/jobs/native/jobs", "/api/jobs/airflow/jobs"]
 
 
 def test_auth_add_can_store_service_session_without_echoing_it(tmp_path):

@@ -15,6 +15,25 @@ class TaiqError(Exception):
         super().__init__(f"HTTP {status}: {detail}")
 
 
+def resolve_file_tree_path(path: str, roots: dict) -> tuple[str, str, str]:
+    """Map a visible Files root and its children to the tree API coordinates."""
+    parts = [part for part in path.replace("\\", "/").split("/") if part]
+    if not parts or any(part in (".", "..") for part in parts):
+        raise ValueError("Use a Files root name followed by an optional folder path")
+    nodes = roots.get("nodes", []) if isinstance(roots, dict) else []
+    node = next((item for item in nodes if item.get("text") == parts[0]), None)
+    if node is None:
+        raise ValueError(f"Unknown Files root {parts[0]!r}; run 'taiq fs ls' to see available roots")
+    data = node.get("data") or {}
+    source = data.get("source")
+    if not source:
+        raise ValueError(f"Files root {parts[0]!r} has no source")
+    base = (data.get("workdir_path") if source == "artifact" and len(parts) > 1
+            else data.get("path"))
+    resolved = "/".join(part for part in (base or "", *parts[1:]) if part)
+    return str(source), str(data.get("kind") or ""), resolved
+
+
 class TaiqClient:
     def __init__(self, profile: Profile, service: str = "taiq", *, timeout: float = 30):
         self.profile = profile

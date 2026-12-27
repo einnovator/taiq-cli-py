@@ -43,6 +43,8 @@ Commands that print service data accept `-o text|table|yaml|yml|json|md`. Text i
 
 `mlregistry` aliases `registry`; `jobs` aliases `job`; `endpoints` and `ep` alias `endpoint`. Resource commands offer `list|ls`, `get`, `create`, `update|set`, and `rm|delete`. Cluster and member `get` filter the list response because those APIs have no detail route. Additional actions appear in each resource's `--help`. Options have short forms, including `--profile|-P`, `--data|-d`, `--file|-f`, `--field|-F`, and `--query|-q`.
 
+Resource `ls` commands show selected columns with headers in text mode. `ml job ls` uses the `native` Workspace Jobs registry by default; pass `ml job -r REGISTRY_ID ls` for another registry. `cluster ls -w` also shows descriptions.
+
 ```bash
 taiq -P local ml endpoint get ENDPOINT_ID
 taiq -P local ml endpoint deploy ENDPOINT_ID

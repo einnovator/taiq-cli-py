@@ -13,7 +13,7 @@ import click
 import httpx
 import yaml
 
-from .client import TaiqClient, TaiqError
+from .client import TaiqClient, TaiqError, resolve_file_tree_path
 from .config import ConfigStore
 from .output import FORMATS, render
 from .resources import Action, GW, ML, SHARED, Resource
@@ -259,15 +259,14 @@ def _make_resource(name: str, spec: Resource) -> click.Group:
                    "workspace_id": scope.get("workspace")}
 
     if name == "job":
-        resource_group = click.option("--registry", "-r", help="Registry ID for nested jobs.")(resource_group)
+        resource_group = click.option("--registry", "-r", default="native", show_default=True,
+                                      help="Job registry ID (Workspace Jobs uses native).")(resource_group)
     elif name == "members":
         resource_group = click.option("--workspace", "-w", help="Workspace ID for members.")(resource_group)
     group = click.group(cls=AliasGroup, name=name, help=spec.description)(resource_group)
 
     def path(ctx: click.Context, suffix: str = "") -> str:
         value = spec.path
-        if value == "/api/jobs/{registry_id}/jobs" and not ctx.obj.get("registry_id") and not suffix:
-            return "/api/jobs"
         for key in ("registry_id", "workspace_id"):
             if "{" + key + "}" in value:
                 supplied = ctx.obj.get(key)
@@ -280,7 +279,14 @@ def _make_resource(name: str, spec: Resource) -> click.Group:
     @query_options
     @click.pass_context
     def list_items(ctx: click.Context, query: tuple[str, ...]) -> None:
-        _run(ctx, "GET", path(ctx), params=_params(query))
+        kind = "cluster-list-wide" if name == "cluster" and ctx.obj.get("wide") else f"{name}-list"
+        _run(ctx, "GET", path(ctx), params=_params(query), kind=kind)
+    if name == "cluster":
+        list_items.params.append(click.Option(
+            ["--wide", "-w"], is_flag=True, expose_value=False,
+            callback=lambda ctx, _param, value: ctx.ensure_object(dict).__setitem__("wide", value),
+            help="Show cluster descriptions.",
+        ))
     group.add_alias("ls", "list")
 
     @group.command("get", help=f"Get {article} {singular} by ID.")
@@ -297,7 +303,7 @@ def _make_resource(name: str, spec: Resource) -> click.Group:
             row = next((item for item in rows if str(item.get(key)) == ids[spec.id_name]), None)
             if row is None:
                 raise click.ClickException(f"{name} {ids[spec.id_name]} was not found")
-            _show(row)
+            _show(row, kind="cluster-get" if name == "cluster" else None)
 
     if spec.can_create:
         @group.command("create", help=f"Create {article} {singular} from JSON.")
@@ -397,7 +403,14 @@ def fs() -> None:
 @click.pass_context
 def fs_list(ctx: click.Context, path: str, kind: str, source: str, query: tuple[str, ...]) -> None:
     """List a file tree."""
-    _run(ctx, "GET", "/api/files/tree", params={"path": path, "kind": kind, "source": source, **_params(query)},
+    if kind and not source:
+        source = "store"
+    elif path and not source:
+        try:
+            source, kind, path = resolve_file_tree_path(path, _call(ctx, "GET", "/api/files/tree"))
+        except ValueError as exc:
+            raise click.UsageError(str(exc)) from exc
+    _run(ctx, "GET", "/api/files/tree", params={**_params(query), "path": path, "kind": kind, "source": source},
          kind="fs")
 fs.add_alias("ls", "list")
 
@@ -573,7 +586,7 @@ def clouds() -> None:
 @click.pass_context
 def clouds_list(ctx: click.Context) -> None:
     """List configured cloud providers."""
-    _run(ctx, "GET", "/api/admin/clouds")
+    _run(ctx, "GET", "/api/admin/clouds", kind="clouds-list")
 clouds.add_alias("ls", "list")
 
 

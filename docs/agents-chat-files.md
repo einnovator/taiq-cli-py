@@ -30,6 +30,8 @@ Chat commands cover sessions, stream requests, questions, queued messages, state
 
 ```bash
 taiq -P local fs ls
+taiq -P local fs ls Documents/
+taiq -P local fs ls Documents/papers/
 taiq -P local fs ls Data -s store -k aws
 taiq -P local fs ls Data -s store -k aws -o table
 taiq -P local fs get Data/example.txt -k aws
@@ -41,4 +43,10 @@ taiq -P local fs rmdir Data/test-cli -k aws
 
 `fs upload` (`fs create`) uses multipart upload. `fs update` (`fs set`) edits an existing text file and requires the `revision` returned by `fs get`. `fs rm` deletes a file, while `fs rmdir` deletes a folder. Search, move, duplicate, rename, table query/export, and repository actions accept API JSON bodies. Use `api` for other file routes such as dashboards, calendar connectors, history and downloads.
 
-File listings default to readable names with `/` after folders. Use `-o table` or `-o md` for a directory table, or `-o json|yaml|yml` for the full API response. Other resource commands accept the same output formats.
+File listings default to a table with selected columns and `/` after folder names. All resource `ls` commands show selected columns with a header in text mode. Use `-o md` for Markdown, or `-o json|yaml|yml` for the full API response.
+
+`fs ls` without a path shows the visible Files roots. A path beginning with a root name, such as `Documents/` or `Data/reports/`, resolves that root's source, store kind, and API path. Use `-s` and `-k` to address a service source and store kind explicitly.
+
+`cluster ls` shows one row per cluster with a column header. Add `-w` to show descriptions. UUIDs appear in `-o json|yaml|yml` output and in `cluster get`, but are omitted from cluster listings.
+
+`ml job ls` lists jobs in the `native` Workspace Jobs registry by default. Select another registry with `taiq ml job -r REGISTRY_ID ls`; the same default applies to other job commands.
