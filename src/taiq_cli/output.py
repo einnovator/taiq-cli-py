@@ -17,7 +17,7 @@ LIST_FIELDS = {
     "keys": ("id", "name", "gateway_id", "enabled", "created_at"),
     "registry": ("id", "name", "provider", "catalog", "status"),
     "job": ("id", "name", "category", "cluster_id", "modified_at"),
-    "endpoint": ("id", "name", "status", "cluster_id", "updated_at"),
+    "endpoint": ("id", "name", "engine", "cluster", "status", "modified_at"),
     "clouds": ("id", "name", "type", "enabled", "status"),
 }
 
@@ -117,6 +117,8 @@ def _list_rows(value: Any, resource: str) -> tuple[list[dict[str, str]], list[st
             cell = item.get(field)
             if field == "status" and isinstance(cell, dict):
                 cell = cell.get("status")
+            elif field == "engine" and isinstance(cell, dict):
+                cell = cell.get("engine") or cell.get("name") or cell.get("type")
             row[label] = _cell(cell)
         result.append(row)
     return result, labels

@@ -18,8 +18,9 @@ from taiq_cli.config import ConfigStore
      ("Id", "Name"), "Primary"),
     (["ml", "job", "ls"], {"jobs": [{"id": "job-1", "name": "Train", "category": "Research"}]},
      ("Id", "Name", "Category"), "Train"),
-    (["ml", "endpoint", "ls"], {"endpoints": [{"id": "ep-1", "name": "Predict"}]},
-     ("Id", "Name"), "Predict"),
+    (["ml", "endpoint", "ls"], {"endpoints": [{"id": "ep-1", "name": "Predict",
+         "engine": {"engine": "vllm", "options": {}}, "cluster": "k8s-inference"}]},
+     ("Id", "Name", "Engine", "Cluster"), "vllm"),
     (["gw", "clouds", "ls"], {"clouds": [{"id": "cloud-1", "name": "Primary"}]},
      ("Id", "Name"), "Primary"),
 ])
@@ -36,4 +37,6 @@ def test_resource_lists_use_selected_columns_with_headers(tmp_path, monkeypatch,
     assert len(lines) == 3
     assert all(heading in lines[0] for heading in headings)
     assert value in lines[2]
+    if command[:2] == ["ml", "endpoint"]:
+        assert "k8s-inference" in lines[2]
     assert "private" not in result.output and "token" not in result.output
