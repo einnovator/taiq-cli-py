@@ -88,6 +88,8 @@ def test_help_shows_aliases_on_one_row_and_describes_actions():
     assert "Call POST" not in fs_help
     assert "Call GET" not in fs_help
     assert "List agents." in runner.invoke(main, ["agent", "--help"]).output
+    assert "Get an agent by ID." in runner.invoke(main, ["agent", "--help"]).output
+    assert "--registry" not in runner.invoke(main, ["agent", "--help"]).output
     assert "[aliases: gw]" in runner.invoke(main, ["--help"]).output
     assert "[aliases: jobs]" in runner.invoke(main, ["ml", "--help"]).output
 

@@ -250,14 +250,19 @@ def _make_resource(name: str, spec: Resource) -> click.Group:
     singular = {"members": "workspace member", "routers": "router", "gateways": "gateway",
                 "keys": "API key", "registry": "ML registry", "job": "job",
                 "endpoint": "endpoint"}.get(name, name)
+    article = "an" if singular[0].lower() in "aeiou" or singular.startswith("ML ") else "a"
     plural = {"registry": "ML registries", "members": "workspace members",
               "keys": "API keys"}.get(name, singular + "s")
-    @click.group(cls=AliasGroup, name=name, help=spec.description)
-    @click.option("--registry", "-r", help="Registry ID for nested jobs.")
-    @click.option("--workspace", "-w", help="Workspace ID for members.")
     @click.pass_context
-    def group(ctx: click.Context, registry: str | None, workspace: str | None) -> None:
-        ctx.obj = {**ctx.parent.obj, "registry_id": registry, "workspace_id": workspace}
+    def resource_group(ctx: click.Context, **scope: str) -> None:
+        ctx.obj = {**ctx.parent.obj, "registry_id": scope.get("registry"),
+                   "workspace_id": scope.get("workspace")}
+
+    if name == "job":
+        resource_group = click.option("--registry", "-r", help="Registry ID for nested jobs.")(resource_group)
+    elif name == "members":
+        resource_group = click.option("--workspace", "-w", help="Workspace ID for members.")(resource_group)
+    group = click.group(cls=AliasGroup, name=name, help=spec.description)(resource_group)
 
     def path(ctx: click.Context, suffix: str = "") -> str:
         value = spec.path
@@ -278,7 +283,7 @@ def _make_resource(name: str, spec: Resource) -> click.Group:
         _run(ctx, "GET", path(ctx), params=_params(query))
     group.add_alias("ls", "list")
 
-    @group.command("get", help=f"Get a {singular} by ID.")
+    @group.command("get", help=f"Get {article} {singular} by ID.")
     @click.argument(spec.id_name)
     @query_options
     @click.pass_context
@@ -295,7 +300,7 @@ def _make_resource(name: str, spec: Resource) -> click.Group:
             _show(row)
 
     if spec.can_create:
-        @group.command("create", help=f"Create a {singular} from JSON.")
+        @group.command("create", help=f"Create {article} {singular} from JSON.")
         @body_options
         @click.pass_context
         def create_item(ctx: click.Context, data: str | None, file: Path | None, field: tuple[str, ...]) -> None:
@@ -305,7 +310,7 @@ def _make_resource(name: str, spec: Resource) -> click.Group:
             _run(ctx, "POST", path(ctx), data=payload)
 
     if spec.can_update:
-        @group.command("update", help=f"Update a {singular} from JSON.")
+        @group.command("update", help=f"Update {article} {singular} from JSON.")
         @click.argument(spec.id_name)
         @body_options
         @click.pass_context
@@ -318,7 +323,7 @@ def _make_resource(name: str, spec: Resource) -> click.Group:
         group.add_alias("set", "update")
 
     if spec.can_delete:
-        @group.command("rm", help=f"Delete a {singular} by ID.")
+        @group.command("rm", help=f"Delete {article} {singular} by ID.")
         @click.argument(spec.id_name)
         @click.pass_context
         def remove_item(ctx: click.Context, **ids: str) -> None:
