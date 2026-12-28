@@ -273,8 +273,11 @@ def mcp() -> None:
     """Configure a small, selected TaIQ tool catalog in an agent harness."""
 
 
-def mcp_options(*, require_toolset: bool = False):
+def mcp_options(*, require_toolset: bool = False, include_proto: bool = True):
     def decorate(function):
+        if include_proto:
+            function = click.option("--proto", "-p", type=click.Choice(["http", "stdio"]),
+                                    help="MCP transport; add defaults to direct HTTP, update keeps the current transport.")(function)
         function = click.option("--toolset", "-t", required=require_toolset,
                                 help="Comma-separated groups or tools, for example fs,job,ep or fs.list.")(function)
         function = click.option("--service", "-s", type=click.Choice(["taiq", "gw", "datalab"]),
@@ -292,12 +295,12 @@ def mcp_options(*, require_toolset: bool = False):
               help="Replace an existing TaIQ entry with exactly these selected tools.")
 @click.pass_context
 def mcp_add(ctx: click.Context, app: str, workdir: Path | None, service: str,
-            toolset: str, overwrite: bool) -> None:
+            toolset: str, overwrite: bool, proto: str | None) -> None:
     """Add selected TaIQ MCP tools to a harness configuration."""
     from .mcp_harness import manage
     name = ctx.find_root().obj["profile"] or ConfigStore().read()["default_profile"]
     try:
-        _show(manage("add", app, workdir, service, toolset, name, overwrite=overwrite))
+        _show(manage("add", app, workdir, service, toolset, name, overwrite=overwrite, proto=proto))
     except ValueError as exc:
         raise click.ClickException(str(exc)) from exc
 
@@ -305,20 +308,22 @@ def mcp_add(ctx: click.Context, app: str, workdir: Path | None, service: str,
 @mcp.command("update")
 @mcp_options(require_toolset=True)
 @click.pass_context
-def mcp_update(ctx: click.Context, app: str, workdir: Path | None, service: str, toolset: str) -> None:
+def mcp_update(ctx: click.Context, app: str, workdir: Path | None, service: str,
+               toolset: str, proto: str | None) -> None:
     """Add or remove selected groups and tools with + and - prefixes."""
     from .mcp_harness import manage
     name = ctx.find_root().obj["profile"] or ConfigStore().read()["default_profile"]
     try:
-        _show(manage("update", app, workdir, service, toolset, name))
+        _show(manage("update", app, workdir, service, toolset, name, proto=proto))
     except ValueError as exc:
         raise click.ClickException(str(exc)) from exc
 
 
 @mcp.command("rm")
-@mcp_options()
+@mcp_options(include_proto=False)
 @click.pass_context
-def mcp_rm(ctx: click.Context, app: str, workdir: Path | None, service: str, toolset: str | None) -> None:
+def mcp_rm(ctx: click.Context, app: str, workdir: Path | None, service: str,
+           toolset: str | None) -> None:
     """Remove selected tools, or remove the entire TaIQ server entry."""
     from .mcp_harness import manage
     name = ctx.find_root().obj["profile"] or ConfigStore().read()["default_profile"]

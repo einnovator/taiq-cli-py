@@ -11,10 +11,19 @@ from taiq_cli.mcp_harness import config_path, list_config, manage
 from taiq_cli.mcp_tools import select
 
 
+@pytest.fixture
+def auth_profile(tmp_path, monkeypatch):
+    from taiq_cli.config import ConfigStore
+
+    monkeypatch.setenv("TAIQ_CONFIG_DIR", str(tmp_path / "taiq"))
+    ConfigStore().set_profile("local", token="test-token", datalab_token="test-datalab-token")
+
+
 @pytest.mark.parametrize("harness", ["codex", "claude", "pi", "opencode", "agy"])
-def test_harness_add_update_remove_selected_tools(tmp_path, harness):
+def test_harness_add_update_remove_selected_tools(tmp_path, harness, auth_profile):
     result = manage("add", harness, tmp_path, "datalab", "fs.list,job,ep.get", "local")
     assert result["tools"] > 3
+    assert result["proto"] == "http"
     path = config_path(harness, tmp_path)
     assert path.is_file()
     assert list_config(harness, tmp_path)[0]["toolsets"] == ["fs.list", "job", "endpoint.get"]
@@ -90,7 +99,7 @@ def test_bridge_calls_selected_rest_route(monkeypatch, tmp_path):
     assert calls == [("GET", "/api/endpoints/a%2Fb", {}, None)]
 
 
-def test_click_mcp_example(tmp_path, monkeypatch):
+def test_click_mcp_example(tmp_path, monkeypatch, auth_profile):
     from click.testing import CliRunner
     from taiq_cli.cli import main
 
@@ -101,9 +110,14 @@ def test_click_mcp_example(tmp_path, monkeypatch):
                                        "-w", str(workdir), "-s", "datalab", "-t", "fs,job,ep"])
     assert result.exit_code == 0, result.output
     assert list_config("codex", workdir)[0]["toolsets"] == ["fs", "job", "endpoint"]
+    switched = CliRunner().invoke(main, ["-P", "local", "mcp", "update", "-a", "codex",
+                                         "-w", str(workdir), "-s", "datalab", "-t", "+fs.get",
+                                         "-p", "stdio"])
+    assert switched.exit_code == 0, switched.output
+    assert list_config("codex", workdir)[0]["proto"] == "stdio"
 
 
-def test_mcp_tools_list_marks_installed_group_and_individual_tool(tmp_path, monkeypatch):
+def test_mcp_tools_list_marks_installed_group_and_individual_tool(tmp_path, monkeypatch, auth_profile):
     from click.testing import CliRunner
     from taiq_cli.cli import main
 
@@ -127,7 +141,7 @@ def test_mcp_tools_list_marks_installed_group_and_individual_tool(tmp_path, monk
 
 
 @pytest.mark.parametrize("harness", ["codex", "claude", "pi", "opencode", "agy"])
-def test_mcp_add_and_update_preserve_unrelated_harness_config(tmp_path, harness):
+def test_mcp_add_and_update_preserve_unrelated_harness_config(tmp_path, harness, auth_profile):
     path = config_path(harness, tmp_path)
     path.parent.mkdir(parents=True, exist_ok=True)
     if harness == "codex":
@@ -154,7 +168,7 @@ def test_mcp_add_and_update_preserve_unrelated_harness_config(tmp_path, harness)
         assert servers["other"]["command"] == (["other-program"] if harness == "opencode" else "other-program")
 
 
-def test_codex_home_and_add_overwrite_replace_only_taiq_entry(tmp_path, monkeypatch):
+def test_codex_home_and_add_overwrite_replace_only_taiq_entry(tmp_path, monkeypatch, auth_profile):
     from click.testing import CliRunner
     from taiq_cli.cli import main
 
@@ -167,12 +181,33 @@ def test_codex_home_and_add_overwrite_replace_only_taiq_entry(tmp_path, monkeypa
                       encoding="utf-8")
     assert config_path("codex", None) == config
     runner = CliRunner()
-    add = lambda *extra: runner.invoke(main, ["mcp", "add", "-a", "codex", "-t", "fs", *extra])
+    add = lambda *extra: runner.invoke(main, ["-P", "local", "mcp", "add", "-a", "codex", "-t", "fs", *extra])
     assert add().exit_code == 0
     assert add().exit_code != 0
-    overwrite = runner.invoke(main, ["mcp", "add", "-a", "codex", "-t", "chat", "-W"])
+    overwrite = runner.invoke(main, ["-P", "local", "mcp", "add", "-a", "codex", "-t", "chat", "-W"])
     assert overwrite.exit_code == 0, overwrite.output
     assert list_config("codex", None)[0]["toolsets"] == ["chat"]
     content = tomlkit.parse(config.read_text(encoding="utf-8"))
     assert content["model"] == "existing-model"
     assert content["mcp_servers"]["other"]["command"] == "other-program"
+
+
+@pytest.mark.parametrize("harness", ["codex", "claude", "pi", "opencode", "agy"])
+def test_http_default_and_stdio_override(tmp_path, harness, auth_profile):
+    manage("add", harness, tmp_path, "datalab", "fs.list,job,ep.get", "local")
+    path = config_path(harness, tmp_path)
+    document = tomlkit.parse(path.read_text(encoding="utf-8")) if harness == "codex" else json.loads(path.read_text(encoding="utf-8"))
+    entries = document["mcp_servers"] if harness == "codex" else (
+        document["mcp"]["servers"] if harness == "opencode" else document["mcpServers"])
+    entry = entries["taiq-datalab"]
+    url = entry.get("serverUrl") or entry.get("url")
+    assert str(url).startswith("http://127.0.0.1:8282/api/mcp-selected?")
+    assert "toolset=fs.list%2Cjob%2Cendpoint.get" in url
+    headers = entry["http_headers"] if harness == "codex" else entry["headers"]
+    assert headers["Authorization"] == "Bearer test-datalab-token"
+    assert list_config(harness, tmp_path)[0]["proto"] == "http"
+
+    manage("update", harness, tmp_path, "datalab", "+fs.get", "local")
+    assert list_config(harness, tmp_path)[0]["proto"] == "http"
+    manage("update", harness, tmp_path, "datalab", "-fs.get", "local", proto="stdio")
+    assert list_config(harness, tmp_path)[0]["proto"] == "stdio"

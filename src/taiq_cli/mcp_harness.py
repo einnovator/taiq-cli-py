@@ -6,10 +6,12 @@ import json
 import os
 import sys
 from pathlib import Path
+from urllib.parse import parse_qs, urlencode, urlsplit
 
 import tomlkit
 
 from .mcp_tools import canonical, select
+from .config import ConfigStore
 
 
 HARNESSES = ("codex", "claude", "pi", "opencode", "agy")
@@ -77,15 +79,38 @@ def _write(path: Path, document) -> None:
     temp.replace(path)
 
 
-def _entry(harness: str, service: str, profile: str, selectors: list[str]) -> dict:
+def _entry(harness: str, service: str, profile: str, selectors: list[str], proto: str) -> dict:
+    if proto == "http":
+        settings = ConfigStore().profile(profile)
+        prefix = "" if service == "taiq" else service + "_"
+        token = getattr(settings, prefix + "token") or settings.token
+        cookie = getattr(settings, prefix + "cookie") or (settings.cookie if service == "taiq" else None)
+        if not token and not cookie:
+            raise ValueError(f"No {service} credential in profile {profile}; run 'taiq auth login -s {service}' "
+                             "or use --proto stdio")
+        headers = {"Authorization": f"Bearer {token}"} if token else {"Cookie": cookie}
+        url = settings.service_url(service) + "/api/mcp-selected?" + urlencode(
+            {"service": service, "toolset": ",".join(selectors)})
+        if harness == "codex":
+            return {"url": url, "http_headers": headers}
+        if harness == "opencode":
+            return {"type": "remote", "url": url, "headers": headers,
+                    "oauth": False, "disabled": False, "codemode": False}
+        if harness == "agy":
+            return {"serverUrl": url, "headers": headers}
+        return {"type": "http", "url": url, "headers": headers}
     args = ["-m", "taiq_cli.mcp_bridge", "--service", service, "--profile", profile,
             "--toolset", ",".join(selectors)]
     if harness == "opencode":
-        return {"type": "local", "command": [sys.executable, *args], "enabled": True}
+        return {"type": "local", "command": [sys.executable, *args],
+                "disabled": False, "codemode": False}
     return {"command": sys.executable, "args": args}
 
 
 def _selectors(entry: dict) -> list[str]:
+    url = entry.get("url") or entry.get("serverUrl")
+    if url:
+        return [value for value in parse_qs(urlsplit(str(url)).query).get("toolset", [""])[0].split(",") if value]
     args = list(entry.get("args") or entry.get("command") or [])
     if isinstance(args, str):
         args = list(entry.get("args") or [])
@@ -93,6 +118,10 @@ def _selectors(entry: dict) -> list[str]:
         return [value for value in args[args.index("--toolset") + 1].split(",") if value]
     except (ValueError, IndexError):
         return []
+
+
+def _proto(entry: dict) -> str:
+    return "http" if entry.get("url") or entry.get("serverUrl") else "stdio"
 
 
 def _normalise(service: str, value: str, *, signed: bool) -> tuple[str, str]:
@@ -114,13 +143,15 @@ def parse_selectors(service: str, text: str, *, signed: bool = False) -> list[tu
 
 
 def manage(action: str, harness: str, workdir: Path | None, service: str,
-           toolset: str | None, profile: str, *, overwrite: bool = False) -> dict:
+           toolset: str | None, profile: str, *, overwrite: bool = False,
+           proto: str | None = None) -> dict:
     harness = harness_name(harness)
     path = config_path(harness, workdir)
     document = _read(path)
     servers = _servers(document, harness, create=action == "add")
     name = f"taiq-{service}"
     current = servers.get(name)
+    chosen_proto = proto or (_proto(current) if current is not None and action != "add" else "http")
     if action == "add":
         if current is not None and not overwrite:
             raise ValueError(f"{name} already exists in {path}; use 'mcp update' or 'mcp add -W'")
@@ -150,10 +181,11 @@ def manage(action: str, harness: str, workdir: Path | None, service: str,
         servers.pop(name, None)
     else:
         select(service, selectors)
-        servers[name] = _entry(harness, service, profile, selectors)
+        servers[name] = _entry(harness, service, profile, selectors, chosen_proto)
     _write(path, document)
     return {"harness": harness, "service": service, "path": str(path),
-            "toolsets": selectors, "tools": len(select(service, selectors)) if selectors else 0}
+            "toolsets": selectors, "tools": len(select(service, selectors)) if selectors else 0,
+            "proto": chosen_proto}
 
 
 def list_config(harness: str, workdir: Path | None) -> list[dict]:
@@ -161,5 +193,5 @@ def list_config(harness: str, workdir: Path | None) -> list[dict]:
     path = config_path(harness, workdir)
     servers = _servers(_read(path), harness, create=False)
     return [{"harness": harness, "server": name, "path": str(path),
-             "toolsets": _selectors(entry)}
+             "toolsets": _selectors(entry), "proto": _proto(entry)}
             for name, entry in servers.items() if name.startswith("taiq-")]
