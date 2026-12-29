@@ -190,6 +190,8 @@ def test_codex_home_and_add_overwrite_replace_only_taiq_entry(tmp_path, monkeypa
     content = tomlkit.parse(config.read_text(encoding="utf-8"))
     assert content["model"] == "existing-model"
     assert content["mcp_servers"]["other"]["command"] == "other-program"
+    assert content["mcp_servers"]["taiq-taiq"]["default_tools_approval_mode"] == "writes"
+    assert content["mcp_servers"]["taiq-taiq"]["tools"]["chat.list"]["approval_mode"] == "auto"
 
 
 @pytest.mark.parametrize("harness", ["codex", "claude", "pi", "opencode", "agy"])
@@ -205,9 +207,17 @@ def test_http_default_and_stdio_override(tmp_path, harness, auth_profile):
     assert "toolset=fs.list%2Cjob%2Cendpoint.get" in url
     headers = entry["http_headers"] if harness == "codex" else entry["headers"]
     assert headers["Authorization"] == "Bearer test-datalab-token"
+    if harness == "codex":
+        assert entry["default_tools_approval_mode"] == "writes"
+        assert entry["tools"]["fs.list"]["approval_mode"] == "auto"
+        assert "fs.rm" not in entry["tools"]
     assert list_config(harness, tmp_path)[0]["proto"] == "http"
 
     manage("update", harness, tmp_path, "datalab", "+fs.get", "local")
     assert list_config(harness, tmp_path)[0]["proto"] == "http"
     manage("update", harness, tmp_path, "datalab", "-fs.get", "local", proto="stdio")
     assert list_config(harness, tmp_path)[0]["proto"] == "stdio"
+    if harness == "codex":
+        stdio = tomlkit.parse(path.read_text(encoding="utf-8"))["mcp_servers"]["taiq-datalab"]
+        assert stdio["default_tools_approval_mode"] == "writes"
+        assert stdio["tools"]["fs.list"]["approval_mode"] == "auto"
