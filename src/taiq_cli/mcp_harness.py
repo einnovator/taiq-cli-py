@@ -92,7 +92,7 @@ def _entry(harness: str, service: str, profile: str, selectors: list[str], proto
         url = settings.service_url(service) + "/api/mcp-selected?" + urlencode(
             {"service": service, "toolset": ",".join(selectors)})
         if harness == "codex":
-            reads = {name: {"approval_mode": "auto"} for name, tool in select(service, selectors).items()
+            reads = {name: {"approval_mode": "approve"} for name, tool in select(service, selectors).items()
                      if tool.method == "GET"}
             return {"url": url, "default_tools_approval_mode": "writes", "http_headers": headers,
                     "tools": reads}
@@ -110,7 +110,7 @@ def _entry(harness: str, service: str, profile: str, selectors: list[str], proto
     entry = {"command": sys.executable, "args": args}
     if harness == "codex":
         entry["default_tools_approval_mode"] = "writes"
-        entry["tools"] = {name: {"approval_mode": "auto"} for name, tool in select(service, selectors).items()
+        entry["tools"] = {name: {"approval_mode": "approve"} for name, tool in select(service, selectors).items()
                           if tool.method == "GET"}
     return entry
 
